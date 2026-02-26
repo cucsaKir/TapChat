@@ -1,0 +1,7 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="TapChat/TapChat.vcxproj" Id="e7fe2b95-050a-46fb-a6b5-adc425412235" />
+</Solution>
