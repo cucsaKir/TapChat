@@ -7,17 +7,14 @@
 
 #pragma comment(lib, "ws2_32.lib")
 
-#define PORT        9000
-#define BUF_SIZE    1024
-#define SERVER_IP   "10.0.0.1"
+#define PORT     9000
+#define BUF_SIZE 1024
 
-// Эта структура передаётся в поток приёма сообщений
 typedef struct {
     SOCKET sock;
     BOOL   running;
 } RecvContext;
 
-// Поток: читает сообщения из сети и печатает их
 DWORD WINAPI recv_thread(LPVOID param) {
     RecvContext* ctx = (RecvContext*)param;
     char buf[BUF_SIZE];
@@ -28,22 +25,18 @@ DWORD WINAPI recv_thread(LPVOID param) {
         bytes = recv(ctx->sock, buf, BUF_SIZE - 1, 0);
 
         if (bytes <= 0) {
-            // 0 = собеседник закрыл соединение
-            // -1 = ошибка сети
             printf("\n[!] Соединение разорвано.\n");
             ctx->running = FALSE;
             break;
         }
 
-        // Печатаем полученное сообщение
         printf("\r[Собеседник]: %s\n> ", buf);
     }
 
     return 0;
 }
 
-// Режим сервера: ждём подключения
-SOCKET start_server(void) {
+SOCKET start_server(const char* server_ip) {
     SOCKET listen_sock, client_sock;
     struct sockaddr_in addr, client_addr;
     int client_len = sizeof(client_addr);
@@ -54,18 +47,17 @@ SOCKET start_server(void) {
         return INVALID_SOCKET;
     }
 
-    // Разрешаем переиспользование адреса
     int opt = 1;
     setsockopt(listen_sock, SOL_SOCKET, SO_REUSEADDR, (char*)&opt, sizeof(opt));
 
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
     addr.sin_port = htons(PORT);
-    inet_pton(AF_INET, SERVER_IP, &addr.sin_addr);
+    inet_pton(AF_INET, server_ip, &addr.sin_addr);
 
     if (bind(listen_sock, (struct sockaddr*)&addr, sizeof(addr)) == SOCKET_ERROR) {
         fprintf(stderr, "[-] Ошибка bind: %d\n", WSAGetLastError());
-        fprintf(stderr, "    Убедитесь что TapBridge запущен и адрес 10.0.0.1 активен\n");
+        fprintf(stderr, "    Убедитесь что TapBridge запущен и адрес %s активен\n", server_ip);
         closesocket(listen_sock);
         return INVALID_SOCKET;
     }
@@ -76,10 +68,9 @@ SOCKET start_server(void) {
         return INVALID_SOCKET;
     }
 
-    printf("[*] Сервер запущен на %s:%d\n", SERVER_IP, PORT);
+    printf("[*] Сервер запущен на %s:%d\n", server_ip, PORT);
     printf("[*] Ожидаем подключения...\n");
 
-    // Блокируемся здесь пока клиент не подключится
     client_sock = accept(listen_sock, (struct sockaddr*)&client_addr, &client_len);
     closesocket(listen_sock);
 
@@ -95,10 +86,8 @@ SOCKET start_server(void) {
     return client_sock;
 }
 
-// Режим клиента: подключаемся к серверу
-SOCKET start_client(void) {
+SOCKET start_client(const char* server_ip, const char* client_ip) {
     SOCKET sock;
-    struct sockaddr_in addr;
 
     sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (sock == INVALID_SOCKET) {
@@ -106,26 +95,27 @@ SOCKET start_client(void) {
         return INVALID_SOCKET;
     }
 
-    // Привязываем клиента к адресу 10.0.0.2
+    // Привязываем клиента к своему IP адресу
     struct sockaddr_in local_addr;
     memset(&local_addr, 0, sizeof(local_addr));
     local_addr.sin_family = AF_INET;
     local_addr.sin_port = 0;
-    inet_pton(AF_INET, "10.0.0.2", &local_addr.sin_addr);
+    inet_pton(AF_INET, client_ip, &local_addr.sin_addr);
 
     if (bind(sock, (struct sockaddr*)&local_addr, sizeof(local_addr)) == SOCKET_ERROR) {
         fprintf(stderr, "[-] Ошибка bind клиента: %d\n", WSAGetLastError());
-        fprintf(stderr, "    Убедитесь что TapBridge запущен и адрес 10.0.0.2 активен\n");
+        fprintf(stderr, "    Убедитесь что TapBridge запущен и адрес %s активен\n", client_ip);
         closesocket(sock);
         return INVALID_SOCKET;
     }
 
+    struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
     addr.sin_port = htons(PORT);
-    inet_pton(AF_INET, SERVER_IP, &addr.sin_addr);
+    inet_pton(AF_INET, server_ip, &addr.sin_addr);
 
-    printf("[*] Подключаемся к %s:%d...\n", SERVER_IP, PORT);
+    printf("[*] Подключаемся к %s:%d...\n", server_ip, PORT);
 
     if (connect(sock, (struct sockaddr*)&addr, sizeof(addr)) == SOCKET_ERROR) {
         fprintf(stderr, "[-] Ошибка connect: %d\n", WSAGetLastError());
@@ -142,16 +132,33 @@ int main(int argc, char* argv[]) {
     SetConsoleOutputCP(65001);
     SetConsoleCP(65001);
 
-    // Проверяем аргумент запуска
-    if (argc < 2) {
+    // Проверяем аргументы: нужно 3 — роль, server_ip, client_ip
+    if (argc < 4) {
         printf("Использование:\n");
-        printf("  chat.exe server   — запустить как сервер (10.0.0.1)\n");
-        printf("  chat.exe client   — запустить как клиент (10.0.0.2)\n");
+        printf("  TapChat.exe server <server_ip> <client_ip>\n");
+        printf("  TapChat.exe client <server_ip> <client_ip>\n");
+        printf("\nПример:\n");
+        printf("  TapChat.exe server 10.0.0.1 10.0.0.2\n");
+        printf("  TapChat.exe client 10.0.0.1 10.0.0.2\n");
         system("pause");
         return 1;
     }
 
-    // Инициализация Winsock — обязательный шаг перед любой работой с сокетами
+    const char* role = argv[1];
+    const char* server_ip = argv[2];
+    const char* client_ip = argv[3];
+
+    // Проверяем что IP адреса валидны
+    struct sockaddr_in test_addr;
+    if (inet_pton(AF_INET, server_ip, &test_addr.sin_addr) != 1) {
+        fprintf(stderr, "[-] Неверный server_ip: %s\n", server_ip);
+        return 1;
+    }
+    if (inet_pton(AF_INET, client_ip, &test_addr.sin_addr) != 1) {
+        fprintf(stderr, "[-] Неверный client_ip: %s\n", client_ip);
+        return 1;
+    }
+
     WSADATA wsa;
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
         fprintf(stderr, "[-] Ошибка WSAStartup: %d\n", WSAGetLastError());
@@ -160,16 +167,16 @@ int main(int argc, char* argv[]) {
 
     SOCKET sock = INVALID_SOCKET;
 
-    if (strcmp(argv[1], "server") == 0) {
-        printf("=== TAP Chat — Сервер ===\n\n");
-        sock = start_server();
+    if (strcmp(role, "server") == 0) {
+        printf("=== TAP Chat — Сервер (%s) ===\n\n", server_ip);
+        sock = start_server(server_ip);
     }
-    else if (strcmp(argv[1], "client") == 0) {
-        printf("=== TAP Chat — Клиент ===\n\n");
-        sock = start_client();
+    else if (strcmp(role, "client") == 0) {
+        printf("=== TAP Chat — Клиент (%s) ===\n\n", client_ip);
+        sock = start_client(server_ip, client_ip);
     }
     else {
-        fprintf(stderr, "[-] Неизвестная роль: %s\n", argv[1]);
+        fprintf(stderr, "[-] Неизвестная роль: %s\n", role);
         WSACleanup();
         return 1;
     }
@@ -180,39 +187,29 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    // Запускаем поток приёма сообщений
     RecvContext ctx = { sock, TRUE };
     HANDLE thread = CreateThread(NULL, 0, recv_thread, &ctx, 0, NULL);
 
-    printf("--- Чат готов! Введите сообщение и нажмите Enter. Ctrl+C для выхода ---\n\n");
+    printf("--- Чат готов! Введите сообщение и нажмите Enter. /exit для выхода ---\n\n");
 
     char input[BUF_SIZE];
 
-    // Главный поток: читаем ввод и отправляем
     while (ctx.running) {
         printf("> ");
         fflush(stdout);
 
         if (fgets(input, BUF_SIZE, stdin) == NULL) break;
 
-        // Убираем символ новой строки в конце
         input[strcspn(input, "\n")] = '\0';
-
         if (strlen(input) == 0) continue;
+        if (strcmp(input, "/exit") == 0) break;
 
-        if (strcmp(input, "/exit") == 0) {
-            printf("[*] Выход...\n");
-            break;
-        }
-
-        int result = send(sock, input, (int)strlen(input), 0);
-        if (result == SOCKET_ERROR) {
+        if (send(sock, input, (int)strlen(input), 0) == SOCKET_ERROR) {
             fprintf(stderr, "[-] Ошибка отправки: %d\n", WSAGetLastError());
             break;
         }
     }
 
-    // Завершение
     ctx.running = FALSE;
     closesocket(sock);
     WaitForSingleObject(thread, 2000);
